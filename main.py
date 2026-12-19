@@ -30,6 +30,7 @@ from hidhide_pcsx2 import HidHidePcsx2Configurator, HidHideNotInstalledError, HI
 from update_checker import CURRENT_VERSION, check_latest_release
 from display_diagnostics import DisplayDiagnostics, client_height, process_dpi_awareness
 from dpi_awareness import force_unaware_for_this_thread
+from window_resize import resize_window
 
 try:
     myappid = 'my.dengo.converter.v21.ux_improved'
@@ -491,6 +492,10 @@ def main():
         for event in get_pygame_events_safe():
             if event.type == pygame.QUIT:
                 running = False
+            elif event.type == pygame.WINDOWEXPOSED:
+                # Draw again when the OS asks: whatever was drawn while the window was minimized never reached the screen, so after
+                # restoring it the old screen is still there (cut off or partly unpainted if the height changed in between).
+                last_visual_state = None
             elif event.type == pygame.JOYDEVICEREMOVED:
                 try:
                     selected_removed = event.instance_id == joy.get_instance_id()
@@ -742,7 +747,7 @@ def main():
             req_h = 260 if platform_count != 1 else get_dynamic_height(game_mode, effective_brake_mode, effective_max_power, effective_max_brake)
             diag.note_resize(req_h, screen.get_height(), os_client_height)
             if screen.get_height() != req_h:
-                screen = pygame.display.set_mode((SCREEN_WIDTH, req_h))
+                screen = resize_window(SCREEN_WIDTH, req_h)    # not set_mode(): it leaks GDI / USER objects on every call
                 diag.note_resized(os_client_height)
 
             screen.fill(COLOR_BG)
