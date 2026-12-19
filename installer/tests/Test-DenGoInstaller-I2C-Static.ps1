@@ -42,7 +42,19 @@ function Remove-I4GuiMessageChange([string]$Path, [string]$Text) {
     if ($fn.Count -ne 1) { return $Text }
     $st = $fn[0].Extent.StartOffset; $en = $fn[0].Extent.EndOffset
     if (($en -lt $Text.Length) -and ($Text[$en] -eq "`n")) { $en++ }
-    return ($Text.Substring(0, $st) + $Text.Substring($en)).Replace($new, $old)
+    $out = ($Text.Substring(0, $st) + $Text.Substring($en)).Replace($new, $old)
+    if ($leaf -ne 'DenGoInstallerGui.ps1') { return $out }
+    # 2026-12-19 (an application started during install showed an English error): the installer GUI also gained Get-DenGoGuiNoResultText and the no-result dialog calls it. Removed the same strict way.
+    $new2 = '$message=Get-DenGoGuiNoResultText -Detail $detail -ExitCode $code;'
+    $old2 = '$message=''' + [regex]::Unescape('\u51E6\u7406\u7D50\u679C\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002 \u7D42\u4E86\u30B3\u30FC\u30C9: ') + '''+$code;if(-not[string]::IsNullOrWhiteSpace($detail)){$message+=[System.Environment]::NewLine+[System.Environment]::NewLine+$detail};'
+    if (([regex]::Matches($out, [regex]::Escape($new2))).Count -ne 1) { return $Text }
+    $tk2 = $null; $er2 = $null
+    $ast2 = [System.Management.Automation.Language.Parser]::ParseInput($out, [ref]$tk2, [ref]$er2)
+    $fn2 = @($ast2.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Get-DenGoGuiNoResultText' }, $true))
+    if ($fn2.Count -ne 1) { return $Text }
+    $st2 = $fn2[0].Extent.StartOffset; $en2 = $fn2[0].Extent.EndOffset
+    if (($en2 -lt $out.Length) -and ($out[$en2] -eq "`n")) { $en2++ }
+    return ($out.Substring(0, $st2) + $out.Substring($en2)).Replace($new2, $old2)
 }
 function Get-CurrentText([string]$Path) { return (Remove-I4GuiMessageChange $Path (Get-CurrentTextRaw $Path)) }
 function Get-FunctionTexts([string]$Text) {
@@ -184,6 +196,24 @@ $baseE = Get-BaselineText $relEng
 if ($null -eq $baseE) { [void](Assert-I2A ('S6-unchanged-' + $relEng) $true 'baseline unavailable; skipped') }
 else {
     $curE = Get-CurrentText (Join-Path $repo $relEng.Replace('/', '\'))
+    # 2026-12-19 (owner: a Documents folder with millions of files made the setup take 20 minutes): the unbounded listing of the user folders was replaced by one bounded call of the same
+    # search function. Exactly that block is put back before the comparison; if it is not present exactly once, nothing is put back and this guard fails. Its behaviour is the I3-Search suite's.
+    $newScan = (@(
+        '# The user folders where the products are usually unpacked. The same bounded walk as -AdditionalSearch (shallow first, depth 5, 60 s per folder):',
+        '# listing everything took 10 minutes per pass with millions of files under Documents. Nothing is skipped by name directly below them.',
+        'Add-FixedDriveExecutables $candidates 60 -Roots $commonRoots -LabelPrefix ''CommonRoot:'' -SkipBelowRoot @()') -join "`n")
+    $oldScan = (@(
+        'foreach ($root in $commonRoots) {',
+        '    if (-not [System.IO.Directory]::Exists($root)) { continue }',
+        '    foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object {',
+        '        [string]::Equals($_.Name,''BveTs.exe'',[System.StringComparison]::OrdinalIgnoreCase) -or',
+        '        [string]::Equals($_.Name,''rpcs3.exe'',[System.StringComparison]::OrdinalIgnoreCase) -or',
+        '        (($_.Name -match ''(?i)pcsx2'') -and ($_.Name -notmatch ''(?i)(uninst|installer|setup|update)'') -and [string]::Equals([System.IO.Path]::GetExtension($_.Name),''.exe'',[System.StringComparison]::OrdinalIgnoreCase))',
+        '    })) {',
+        '        Add-Executable $candidates (Get-Platform $file.Name) $file.FullName (''CommonRoot:'' + $root) ''''',
+        '    }',
+        '}') -join "`n")
+    if (([regex]::Matches($curE, [regex]::Escape($newScan))).Count -eq 1) { $curE = $curE.Replace($newScan, $oldScan) }
     $chg = Get-FunctionSetChange $baseE $curE
     $engineLine = '(?i)pcsx2|portable|LilyPad|legacyIni|currentIni|currentText|configurationRoot|dedicatedProfileName|activeProfileSource|DetectedButNotInitialized|groupEntry|supportStatus|detectedRow|detected\.Add|effectiveInputProfile|profileDirectory|DenGoUninstallerProductApply|closedGeneration|CurrentIntegrated|\$detected = New-Object|planBackupRoot|^\s*# read only\. An unreadable state|^\$transactionInfo = \$null;\$recoveryInfo = \$null;\$deferredItems = \[object\[\]\]@\(\)$|^\s*\}\s*$|^\s*\}\s*(else|elseif)\b|^\s*$'
     $searchFns = @('Add-FixedDriveExecutables'); $searchCall = '^\s*if \(\$AdditionalSearch\) \{ Add-FixedDriveExecutables \$candidates (60|120) \}\s*$'

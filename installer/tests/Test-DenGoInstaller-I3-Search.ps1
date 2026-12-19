@@ -99,12 +99,35 @@ try {
     $s7 = Invoke-Search $r7 0
     [void](Assert-I2A 'X-07-a-zero-second-cap-returns-at-once-without-an-error' (($s7.Error -eq '') -and ($s7.Seconds -lt 5) -and ($s7.List.Count -eq 0)) ("error='$($s7.Error)' in $([math]::Round($s7.Seconds, 2)) s, found $($s7.List.Count)"))
 
-    # ---------------------------------------------------------------- X-08 the engine call and the signature
+    # ---------------------------------------------------------------- X-09 a reparse point that is NOT a link is entered: OneDrive folders (redirected Documents / Desktop) are reparse points without a LinkType
+    $r9 = New-Scene 'cloud'; $behind = New-Scene 'cloud-target'
+    [void](New-Exe $behind 'Emu\pcsx2.exe')
+    $cloud = Join-Path $r9 'OneDriveLike'
+    $made9 = $true
+    try { [void](New-Item -ItemType Junction -Path $cloud -Target $behind); [void]$links.Add($cloud) } catch { $made9 = $false }
+    # a real cloud folder cannot be made here: the junction carries the reparse attribute, and Get-Item is shadowed to answer like OneDrive does (no LinkType)
+    function Get-Item { return [pscustomobject]@{ LinkType = '' } }
+    try { $s9 = Invoke-Search $r9 } finally { Remove-Item -LiteralPath 'function:Get-Item' }
+    $rels9 = @($s9.List | ForEach-Object { Rel $r9 $_ })
+    [void](Assert-I2A 'X-09-a-cloud-style-reparse-folder-is-searched' ($made9 -and ($s9.Error -eq '') -and ($rels9.Count -eq 1) -and ($rels9[0] -ieq 'OneDriveLike\Emu\pcsx2.exe')) ("junction made: $made9; error='$($s9.Error)' found: [$($rels9 -join ';')]"))
+
+    # ---------------------------------------------------------------- X-10 the same walk for the user folders: their own label, and no drive-root skip list (a user may call a folder Windows)
+    $r10 = New-Scene 'userfolder'
+    [void](New-Exe $r10 'Windows\PCSX2\pcsx2.exe'); [void](New-Exe $r10 'a\b\c\d\e\rpcs3.exe'); [void](New-Exe $r10 'a\b\c\d\e\f\BveTs.exe')
+    $list10 = New-Object System.Collections.ArrayList; $err10 = ''
+    try { Add-FixedDriveExecutables $list10 30 -Roots @($r10) -LabelPrefix 'CommonRoot:' -SkipBelowRoot @() } catch { $err10 = $_.Exception.Message }
+    $rels10 = @($list10 | ForEach-Object { Rel $r10 $_ } | Sort-Object)
+    $labelled = @($list10 | Where-Object { [string]$_.Source -ceq ('CommonRoot:' + $r10) }).Count
+    [void](Assert-I2A 'X-10-the-user-folder-search-keeps-its-label-and-skips-no-user-folder' (($err10 -eq '') -and (($rels10 -join ';') -ieq 'a\b\c\d\e\rpcs3.exe;Windows\PCSX2\pcsx2.exe') -and ($labelled -eq 2)) ("error='$err10' found: [$($rels10 -join ';')] labelled=$labelled"))
+
+    # ---------------------------------------------------------------- X-08 the engine calls and the signature
     $calls = @($engineAst.FindAll({ param($x) $x -is [System.Management.Automation.Language.CommandAst] -and $x.GetCommandName() -eq 'Add-FixedDriveExecutables' }, $true))
     $fnAst = @($engineAst.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Add-FixedDriveExecutables' }, $true))
-    $secs = -1; $positional = 0
-    if ($calls.Count -eq 1) { $els = @($calls[0].CommandElements); $positional = $els.Count; if ($els.Count -ge 3 -and $els[2] -is [System.Management.Automation.Language.ConstantExpressionAst]) { $secs = [int]$els[2].Value } }
-    [void](Assert-I2A 'X-08a-the-engine-calls-the-search-once-with-a-60-second-cap-and-the-default-start-points' (($calls.Count -eq 1) -and ($secs -eq 60) -and ($positional -eq 3)) ("calls=$($calls.Count) seconds=$secs elements=$positional"))
+    $callText = @($calls | ForEach-Object { $_.Extent.Text })
+    $driveCall = @($callText | Where-Object { $_ -ceq 'Add-FixedDriveExecutables $candidates 60' }).Count
+    $userCall = @($callText | Where-Object { $_ -ceq "Add-FixedDriveExecutables `$candidates 60 -Roots `$commonRoots -LabelPrefix 'CommonRoot:' -SkipBelowRoot @()" }).Count
+    [void](Assert-I2A 'X-08a-the-engine-calls-the-search-twice-user-folders-and-drives-each-with-a-60-second-cap' (($calls.Count -eq 2) -and ($driveCall -eq 1) -and ($userCall -eq 1)) ("calls=$($calls.Count): $($callText -join ' || ')"))
+    [void](Assert-I2A 'X-08c-the-user-folders-are-no-longer-listed-without-a-limit' (-not $engineAst.Extent.Text.Contains('foreach ($root in $commonRoots)')) 'the old unbounded loop over commonRoots is gone')
     $paramNames = @(); if ($fnAst.Count -eq 1 -and $null -ne $fnAst[0].Body.ParamBlock) { $paramNames = @($fnAst[0].Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) }
     [void](Assert-I2A 'X-08b-the-search-start-points-and-the-depth-are-parameters' (($paramNames -contains 'Roots') -and ($paramNames -contains 'MaxDepth')) ('parameters: ' + ($paramNames -join ',')))
 } finally {

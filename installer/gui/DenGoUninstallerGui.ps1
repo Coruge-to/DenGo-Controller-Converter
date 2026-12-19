@@ -305,6 +305,13 @@ function Get-DenGoGuiErrorText([string]$ErrorCode,[string]$ErrorMessage) {
     if($m.Success){$suffix='('+$m.Groups[1].Value+')'}
     if($ErrorCode -ceq 'AnotherOperationRunning'){return ('他のセットアップまたはアンインストールが実行中です。終了してから、もう一度やり直してください。'+$suffix)}
     if($ErrorCode -ceq 'RecoveryCompletedOperationNotCompleted'){return ('前回中断された操作を復旧しました。今回の操作は開始していません。もう一度やり直してください。'+$suffix)}
+    if($ErrorCode -ceq 'BlockedByRunningProcesses'){
+        $newLine=[System.Environment]::NewLine
+        $text='対応ソフトが起動されたため、アンインストールを中止しました。'
+        $running=[regex]::Match([string]$ErrorMessage,'RunningProducts=([^\r\n]+)')
+        if($running.Success){$text+=$newLine+$newLine+'起動中の対応ソフト：'+$newLine+[string]::Join($newLine,[string[]]@($running.Groups[1].Value.Split(',')|ForEach-Object{'・'+$_.Trim()}))}
+        return ($text+$newLine+$newLine+'対応ソフトをすべて終了してから、もう一度やり直してください。')
+    }
     return [string]$ErrorMessage
 }
 function Show-GuiError {

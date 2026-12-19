@@ -39,6 +39,28 @@ foreach ($g in $guis) {
         Assert-I4 "$n-empty-returns-empty-for-caller-default" ([string]::IsNullOrEmpty($empty)) "text=[$empty]"
         $lockUnknownReason = [string](Get-DenGoGuiErrorText -ErrorCode 'AnotherOperationRunning' -ErrorMessage 'unexpected wording')
         Assert-I4 "$n-lock-code-wins-over-message" ($jp.IsMatch($lockUnknownReason)) "text=[$lockUnknownReason]"
+        # a target application started while the engine was running (the middle gate reports it in the result file)
+        $blocked = [string](Get-DenGoGuiErrorText -ErrorCode 'BlockedByRunningProcesses' -ErrorMessage 'BlockedByRunningProcesses|RunningProducts=BVE Trainsim,PCSX2')
+        Assert-I4 "$n-blocked-is-japanese" ($jp.IsMatch($blocked)) "text=[$blocked]"
+        Assert-I4 "$n-blocked-has-no-engine-code" (-not ($blocked -match 'BlockedByRunningProcesses|RunningProducts|\|')) "text=[$blocked]"
+        Assert-I4 "$n-blocked-names-the-products" (($blocked -match 'BVE Trainsim') -and ($blocked -match 'PCSX2')) "text=[$blocked]"
+        $blockedNoList = [string](Get-DenGoGuiErrorText -ErrorCode 'BlockedByRunningProcesses' -ErrorMessage 'unexpected wording')
+        Assert-I4 "$n-blocked-without-list-is-still-japanese" ($jp.IsMatch($blockedNoList) -and -not ($blockedNoList -match 'unexpected wording')) "text=[$blockedNoList]"
+    }
+    if ($n -eq 'installer') {
+        # the first gate throws before any result file exists: the GUI only has the engine's stderr (same shape as powershell.exe writes it)
+        $noResult = @($ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Get-DenGoGuiNoResultText' }, $true))
+        Assert-I4 "$n-defines-Get-DenGoGuiNoResultText" ($noResult.Count -eq 1) "function count = $($noResult.Count)"
+        if ($noResult.Count -eq 1 -and $fn.Count -eq 1) {
+            . ([scriptblock]::Create($noResult[0].Extent.Text))
+            $stderr = "BlockedByRunningProcesses|RunningProducts=BVE Trainsim`r`nAt C:\x\Invoke-DenGoInstaller.ps1:310 char:42`r`n+ throw (...)`r`n    + FullyQualifiedErrorId : BlockedByRunningProcesses|RunningProducts=BVE Trainsim`r`n"
+            $text1 = [string](Get-DenGoGuiNoResultText -Detail $stderr -ExitCode '1')
+            Assert-I4 "$n-noresult-blocked-is-japanese" ($jp.IsMatch($text1) -and $text1 -match 'BVE Trainsim') "text=[$text1]"
+            Assert-I4 "$n-noresult-blocked-hides-the-stack" (-not ($text1 -match 'Invoke-DenGoInstaller|BlockedByRunningProcesses|FullyQualifiedErrorId')) "text=[$text1]"
+            $text2 = [string](Get-DenGoGuiNoResultText -Detail 'Some other crash at line 1' -ExitCode '1')
+            Assert-I4 "$n-noresult-other-keeps-detail-and-code" ($jp.IsMatch($text2) -and $text2 -match 'Some other crash at line 1' -and $text2 -match ' 1') "text=[$text2]"
+        }
+        Assert-I4 "$n-noresult-path-uses-the-function" ($text -match "Get-DenGoGuiNoResultText -Detail \`$detail") "the no-result dialog does not call the function"
     }
     # the failure dialog must use the mapping with the ErrorCode, and must not hand the raw ErrorMessage to the message box any more
     Assert-I4 "$n-dialog-uses-the-mapping" ($text -match ('Get-DenGoGuiErrorText[^\r\n]{0,200}' + $g.Var) -or $text -match ($g.Var + '[^\r\n]{0,200}Get-DenGoGuiErrorText')) "no call site that passes $($g.Var)"

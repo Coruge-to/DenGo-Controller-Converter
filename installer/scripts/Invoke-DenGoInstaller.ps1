@@ -178,21 +178,21 @@ function Add-ShortcutRootExecutables {
 }
 
 function Add-FixedDriveExecutables {
-    # -AdditionalSearch: look for BVE / RPCS3 / PCSX2 outside the default places (a custom install location).
-    # Breadth first, so shallow (likely) locations are found before deep ones and the time cap cuts the deepest directories first.
-    # Depth limit MaxDepth (the root is depth 0); never enters a reparse point (junction / symlink: no cycles, no walk into another volume);
-    # skips system trees (the recycle bin, System Volume Information, WindowsApps, node_modules, .git anywhere; Windows, Recovery, PerfLogs and similar directly below a root).
-    # Roots: the search start points (default: the root of every ready fixed drive). A start point is a seam for the tests.
-    param([System.Collections.ArrayList]$List,[int]$MaxSecondsPerDrive,[string[]]$Roots = @(),[int]$MaxDepth = 5)
+    # Look for BVE / RPCS3 / PCSX2 below start points: the user folders (always) and, with -AdditionalSearch, every fixed drive (a custom install location).
+    # Breadth first, so shallow (likely) locations are found before deep ones and the time cap (per start point) cuts the deepest directories first.
+    # Depth limit MaxDepth (the root is depth 0); never enters a junction / symlink (no cycles, no walk into another volume). Other reparse points are
+    # real folders and are searched: every OneDrive folder (a redirected Documents / Desktop) is one.
+    # Skips system trees (the recycle bin, System Volume Information, WindowsApps, node_modules, .git anywhere; SkipBelowRoot directly below a root).
+    # Roots: the search start points (default: the root of every ready fixed drive). LabelPrefix + root is the detection source when given.
+    param([System.Collections.ArrayList]$List,[int]$MaxSecondsPerDrive,[string[]]$Roots = @(),[int]$MaxDepth = 5,[string]$LabelPrefix = '',[string[]]$SkipBelowRoot = @('Windows','Recovery','PerfLogs','$WinREAgent','$Windows.~BT','$Windows.~WS','Config.Msi'))
     $startPoints = @($Roots | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($startPoints.Count -eq 0) {
         $startPoints = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [System.IO.DriveType]::Fixed -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName })
     }
     $skipAnywhere = @('$Recycle.Bin','System Volume Information','WindowsApps','node_modules','.git')
-    $skipBelowRoot = @('Windows','Recovery','PerfLogs','$WinREAgent','$Windows.~BT','$Windows.~WS','Config.Msi')
     foreach ($root in $startPoints) {
         if (-not [System.IO.Directory]::Exists($root)) { continue }
-        $label = 'AdditionalFixedDriveSearch:' + [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($root))
+        $label = if ($LabelPrefix) { $LabelPrefix + $root } else { 'AdditionalFixedDriveSearch:' + [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($root)) }
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $level = @([System.IO.Path]::GetFullPath($root))
         $depth = 0
@@ -212,8 +212,8 @@ function Add-FixedDriveExecutables {
                         foreach ($child in @([System.IO.Directory]::GetDirectories($directory))) {
                             $name = [System.IO.Path]::GetFileName($child)
                             if ($name -in $skipAnywhere) { continue }
-                            if ($depth -eq 0 -and $name -in $skipBelowRoot) { continue }
-                            if (([System.IO.File]::GetAttributes($child) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                            if ($depth -eq 0 -and $name -in $SkipBelowRoot) { continue }
+                            if ((([System.IO.File]::GetAttributes($child) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -and -not [string]::IsNullOrEmpty([string](Get-Item -LiteralPath $child -Force -ErrorAction SilentlyContinue).LinkType)) { continue }
                             [void]$next.Add($child)
                         }
                     }
@@ -478,16 +478,9 @@ $commonRoots = @(
     [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Desktop),
     (Join-Path $env:LOCALAPPDATA 'Programs')
 )
-foreach ($root in $commonRoots) {
-    if (-not [System.IO.Directory]::Exists($root)) { continue }
-    foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
-        [string]::Equals($_.Name,'BveTs.exe',[System.StringComparison]::OrdinalIgnoreCase) -or
-        [string]::Equals($_.Name,'rpcs3.exe',[System.StringComparison]::OrdinalIgnoreCase) -or
-        (($_.Name -match '(?i)pcsx2') -and ($_.Name -notmatch '(?i)(uninst|installer|setup|update)') -and [string]::Equals([System.IO.Path]::GetExtension($_.Name),'.exe',[System.StringComparison]::OrdinalIgnoreCase))
-    })) {
-        Add-Executable $candidates (Get-Platform $file.Name) $file.FullName ('CommonRoot:' + $root) ''
-    }
-}
+# The user folders where the products are usually unpacked. The same bounded walk as -AdditionalSearch (shallow first, depth 5, 60 s per folder):
+# listing everything took 10 minutes per pass with millions of files under Documents. Nothing is skipped by name directly below them.
+Add-FixedDriveExecutables $candidates 60 -Roots $commonRoots -LabelPrefix 'CommonRoot:' -SkipBelowRoot @()
 
 if ($AdditionalSearch) { Add-FixedDriveExecutables $candidates 60 }
 

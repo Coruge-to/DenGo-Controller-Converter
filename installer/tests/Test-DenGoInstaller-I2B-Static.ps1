@@ -48,7 +48,19 @@ function Remove-I4GuiMessageChange([string]$Path, [string]$Text) {
     if ($fn.Count -ne 1) { return $Text }
     $st = $fn[0].Extent.StartOffset; $en = $fn[0].Extent.EndOffset
     if (($en -lt $Text.Length) -and ($Text[$en] -eq "`n")) { $en++ }
-    return ($Text.Substring(0, $st) + $Text.Substring($en)).Replace($new, $old)
+    $out = ($Text.Substring(0, $st) + $Text.Substring($en)).Replace($new, $old)
+    if ($leaf -ne 'DenGoInstallerGui.ps1') { return $out }
+    # 2026-12-19 (an application started during install showed an English error): the installer GUI also gained Get-DenGoGuiNoResultText and the no-result dialog calls it. Removed the same strict way.
+    $new2 = '$message=Get-DenGoGuiNoResultText -Detail $detail -ExitCode $code;'
+    $old2 = '$message=''' + [regex]::Unescape('\u51E6\u7406\u7D50\u679C\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002 \u7D42\u4E86\u30B3\u30FC\u30C9: ') + '''+$code;if(-not[string]::IsNullOrWhiteSpace($detail)){$message+=[System.Environment]::NewLine+[System.Environment]::NewLine+$detail};'
+    if (([regex]::Matches($out, [regex]::Escape($new2))).Count -ne 1) { return $Text }
+    $tk2 = $null; $er2 = $null
+    $ast2 = [System.Management.Automation.Language.Parser]::ParseInput($out, [ref]$tk2, [ref]$er2)
+    $fn2 = @($ast2.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Get-DenGoGuiNoResultText' }, $true))
+    if ($fn2.Count -ne 1) { return $Text }
+    $st2 = $fn2[0].Extent.StartOffset; $en2 = $fn2[0].Extent.EndOffset
+    if (($en2 -lt $out.Length) -and ($out[$en2] -eq "`n")) { $en2++ }
+    return ($out.Substring(0, $st2) + $out.Substring($en2)).Replace($new2, $old2)
 }
 function Get-CurrentText([string]$Path) { return (Remove-I4GuiMessageChange $Path (Get-CurrentTextRaw $Path)) }
 function Get-FunctionTexts([string]$Text) {
