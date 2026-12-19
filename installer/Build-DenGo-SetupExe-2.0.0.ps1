@@ -8,8 +8,8 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $stage = 'startup'
-$expectedZipSha = 'CCBC50006ED8D5D3184CA19294B5338F0844F12DF09E589F81A32C0A0A7E6BD0'
-$expectedSourceCommit = 'a82a91ac317a53ed8e70a3b970bfac5071f81194'
+$expectedZipSha = 'F4FD8181FDFA9E714EB19D7487B625275B7D6CFB955F026928B4E587CD04FAD5'
+$expectedSourceCommit = '0e83bbf8e0784aff9ddb4a7772c7495dab008eae'
 $workRoot = ''
 try {
     $report = New-Object System.Collections.ArrayList
