@@ -454,6 +454,15 @@ function Get-DenGoGuiErrorText([string]$ErrorCode,[string]$ErrorMessage) {
         if($running.Success){$text+=$newLine+$newLine+'起動中の対応ソフト：'+$newLine+[string]::Join($newLine,[string[]]@($running.Groups[1].Value.Split(',')|ForEach-Object{'・'+$_.Trim()}))}
         return ($text+$newLine+$newLine+'対応ソフトをすべて終了してから、もう一度やり直してください。')
     }
+    # a file held by a running application stops the apply before the middle process gate; SetApplyFailed = the change was rolled back
+    $held=[regex]::Match([string]$ErrorMessage,'\AInUse: Exclusive open failed: (.+?\.\w+) \(')
+    if($ErrorCode -ceq 'SetApplyFailed' -and $held.Success){
+        $newLine=[System.Environment]::NewLine
+        $text='使用中のファイルがあるため、インストールを中止し、元の状態に戻しました。'+$newLine+$newLine+'使用中のファイル：'+$newLine+$held.Groups[1].Value
+        $products=@();try{$products=@(Get-RunningProductNames)}catch{}
+        if($products.Count){$text+=$newLine+$newLine+'起動中の対応ソフト：'+$newLine+[string]::Join($newLine,[string[]]@($products|ForEach-Object{'・'+$_}))}
+        return ($text+$newLine+$newLine+'ファイルを使っているソフトをすべて終了してから、もう一度やり直してください。')
+    }
     return [string]$ErrorMessage
 }
 function Get-DenGoGuiNoResultText([string]$Detail,[string]$ExitCode) {

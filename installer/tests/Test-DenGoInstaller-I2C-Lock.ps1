@@ -187,6 +187,49 @@ try {
         [void](Assert-I2A 'L7-dryrun-runs-while-the-lock-is-held-and-writes-nothing' (($sig -eq 'inside-gate-A') -and ($d.Succeeded -eq $true) -and ($d.ErrorCode -eq '') -and ($d.LockAcquired -eq $false) -and (@($d.Plan.FileDecisions).Count -ge 8) -and (Same $before $after)) "plan items=$(@($d.Plan.FileDecisions).Count); nothing written (diff=[$(Diff3 $before $after)])")
         [System.IO.File]::WriteAllText($c.Rel, 'go'); [void]$w.WaitForExit(180000)
     } finally { Stop-Children; Remove-I2ASandbox $c.L.Root }
+
+    # =================================================== L8 a file held by a running application: the real engine result must reach the dialog as Japanese text
+    # (2026-12-20, real PC: BveTs started during the uninstall keeps a plugin DLL open, the apply stops before process gate B and the dialog showed the engine message)
+    $jp = [regex]::new('[' + [char]0x3040 + '-' + [char]0x30FF + [char]0x4E00 + '-' + [char]0x9FFF + ']')
+    function Get-GuiTextFunction([string]$Leaf) {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot ('..\gui\' + $Leaf))), [ref]$tokens, [ref]$errors)
+        return @($ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Get-DenGoGuiErrorText' }, $true))[0].Extent.Text
+    }
+    $script:fakeRunning = @()
+    function Get-RunningProductNames { return $script:fakeRunning }
+    function Test-InUseText([string]$Id, [string]$Gui, [object]$Result, [string]$HeldPath) {
+        . ([scriptblock]::Create((Get-GuiTextFunction $Gui)))
+        $script:fakeRunning = @('BVE Trainsim 6', 'DenGo Controller Converter')
+        $t = [string](Get-DenGoGuiErrorText -ErrorCode ([string]$Result.ErrorCode) -ErrorMessage ([string]$Result.ErrorMessage))
+        [void](Assert-I2A "$Id-dialog-is-japanese-with-file-and-products" ($jp.IsMatch($t) -and $t.Contains($HeldPath) -and $t.Contains('BVE Trainsim 6') -and $t.Contains('DenGo Controller Converter') -and (-not ($t -match 'InUse|Exclusive open failed|SetApplyFailed'))) "text=[$t]")
+        $script:fakeRunning = @()
+        $t0 = [string](Get-DenGoGuiErrorText -ErrorCode ([string]$Result.ErrorCode) -ErrorMessage ([string]$Result.ErrorMessage))
+        [void](Assert-I2A "$Id-dialog-without-running-products-has-no-list" ($jp.IsMatch($t0) -and $t0.Contains($HeldPath) -and (-not $t0.Contains([string][char]0x30FB))) "text=[$t0]")
+        $tr = [string](Get-DenGoGuiErrorText -ErrorCode 'RecoveryRequired' -ErrorMessage ([string]$Result.ErrorMessage))
+        [void](Assert-I2A "$Id-dialog-keeps-the-engine-message-when-not-rolled-back" ($tr -ceq [string]$Result.ErrorMessage) "text=[$tr]")
+    }
+    $c = New-Case 'lock8u'
+    try {
+        $L = $c.L
+        $held = Join-Path $L.Product.CurrentExt 'DenGoBveVehicleSpec.dll'
+        $preTree = Get-I2CTree $L -NormalizeState
+        $h = [System.IO.File]::Open($held, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try { $ru = Invoke-I2CUninstall $L } finally { $h.Dispose() }
+        $postTree = Get-I2CTree $L -NormalizeState
+        [void](Assert-I2A 'L8u-held-file-rolls-the-uninstall-back' (($ru.Succeeded -eq $false) -and ($ru.ErrorCode -eq 'SetApplyFailed') -and ($ru.ErrorMessage -like 'InUse: Exclusive open failed: *') -and (Same $preTree $postTree)) "code=$($ru.ErrorCode) msg=$($ru.ErrorMessage) diff=[$(Diff3 $preTree $postTree)]")
+        Test-InUseText 'L8u' 'DenGoUninstallerGui.ps1' $ru $held
+    } finally { Stop-Children; Remove-I2ASandbox $c.L.Root }
+    $c = New-Case 'lock8i'
+    try {
+        $L = $c.L
+        $held = Join-Path $L.Product.CurrentExt 'DenGoBveVehicleSpec.dll'
+        [System.IO.File]::WriteAllText((Join-Path $L.Src 'cv.src'), 'a-newer-plugin-build', $script:Utf8)
+        $h = [System.IO.File]::Open($held, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try { $ri = Invoke-I2BInstall $L (Get-I2BPlan $L 'P1') $true } finally { $h.Dispose() }
+        [void](Assert-I2A 'L8i-held-file-stops-the-update' (($ri.Succeeded -eq $false) -and ($ri.ErrorCode -eq 'SetApplyFailed') -and ($ri.ErrorMessage -like 'InUse: Exclusive open failed: *') -and ($ri.RollbackSucceeded -eq $true)) "code=$($ri.ErrorCode) msg=$($ri.ErrorMessage)")
+        Test-InUseText 'L8i' 'DenGoInstallerGui.ps1' $ri $held
+    } finally { Stop-Children; Remove-I2ASandbox $c.L.Root }
 } finally {
     Stop-Children
 }
