@@ -47,6 +47,16 @@ foreach ($g in $guis) {
         $blockedNoList = [string](Get-DenGoGuiErrorText -ErrorCode 'BlockedByRunningProcesses' -ErrorMessage 'unexpected wording')
         Assert-I4 "$n-blocked-without-list-is-still-japanese" ($jp.IsMatch($blockedNoList) -and -not ($blockedNoList -match 'unexpected wording')) "text=[$blockedNoList]"
     }
+    if ($n -eq 'uninstaller' -and $fn.Count -eq 1) {
+        # the uninstall engine reports the running applications by executable name (gate A plain, gate B behind the error code); the list must still be shown, with product names
+        $names = 'BveTs.exe, DenGoControllerConverter.exe, pcsx2-qt.exe, pcsx2.exe, rpcs3.exe'
+        foreach ($shape in @(@('gateA', "Close target processes before uninstall: $names"), @('gateB', "BlockedByRunningProcesses: Close target processes before uninstall: $names (rolled back)"))) {
+            $t = [string](Get-DenGoGuiErrorText -ErrorCode 'BlockedByRunningProcesses' -ErrorMessage $shape[1])
+            $id = "$n-$($shape[0])"
+            Assert-I4 "$id-lists-each-product-once" (([regex]::Matches($t, 'BVE Trainsim').Count -eq 1) -and ([regex]::Matches($t, 'PCSX2').Count -eq 1) -and ([regex]::Matches($t, 'RPCS3').Count -eq 1) -and ([regex]::Matches($t, 'DenGo Controller Converter').Count -eq 1)) "text=[$t]"
+            Assert-I4 "$id-has-no-engine-text" (-not ($t -match '\.exe|Close target|before uninstall|BlockedByRunningProcesses|rolled back')) "text=[$t]"
+        }
+    }
     if ($n -eq 'installer') {
         # the first gate throws before any result file exists: the GUI only has the engine's stderr (same shape as powershell.exe writes it)
         $noResult = @($ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Get-DenGoGuiNoResultText' }, $true))

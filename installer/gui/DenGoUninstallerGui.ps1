@@ -308,8 +308,13 @@ function Get-DenGoGuiErrorText([string]$ErrorCode,[string]$ErrorMessage) {
     if($ErrorCode -ceq 'BlockedByRunningProcesses'){
         $newLine=[System.Environment]::NewLine
         $text='対応ソフトが起動されたため、アンインストールを中止しました。'
-        $running=[regex]::Match([string]$ErrorMessage,'RunningProducts=([^\r\n]+)')
-        if($running.Success){$text+=$newLine+$newLine+'起動中の対応ソフト：'+$newLine+[string]::Join($newLine,[string[]]@($running.Groups[1].Value.Split(',')|ForEach-Object{'・'+$_.Trim()}))}
+        # the uninstall engine names the running executables ("Close target processes before uninstall: BveTs.exe, rpcs3.exe"); product names (RunningProducts=) are read as well
+        $running=[regex]::Match([string]$ErrorMessage,'RunningProducts=([^\r\n]+)|before uninstall: ((?:[^\\/,:\r\n]+?\.exe)(?:,\s*[^\\/,:\r\n]+?\.exe)*)')
+        if($running.Success){
+            $names=($running.Groups[1].Value+$running.Groups[2].Value).Split(',')
+            $products=@($names|ForEach-Object{$name=$_.Trim();if($name -eq 'BveTs.exe'){'BVE Trainsim'}elseif($name -eq 'rpcs3.exe'){'RPCS3'}elseif($name -eq 'DenGoControllerConverter.exe'){'DenGo Controller Converter'}elseif($name -like 'pcsx2*.exe'){'PCSX2'}else{$name}}|Sort-Object -Unique)
+            $text+=$newLine+$newLine+'起動中の対応ソフト：'+$newLine+[string]::Join($newLine,[string[]]@($products|ForEach-Object{'・'+$_}))
+        }
         return ($text+$newLine+$newLine+'対応ソフトをすべて終了してから、もう一度やり直してください。')
     }
     return [string]$ErrorMessage
