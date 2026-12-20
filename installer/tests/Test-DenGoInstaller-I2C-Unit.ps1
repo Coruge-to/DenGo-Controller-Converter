@@ -587,4 +587,28 @@ try {
 } finally {
     Remove-I2ASandbox $L.Root
 }
+
+# =================================================== UC11 several copies of one product in one transaction (real install and uninstall)
+$M = New-I2BScenario 'multi' 'P1'
+try {
+    New-I2BPeStub (Join-Path $M.Root 'Bve6b\BveTs.exe') 'x64'
+    New-I2BPeStub (Join-Path $M.Root 'Rpcs3b\rpcs3.exe') 'x64'
+    $r3bGlobal = Join-Path $M.Root 'Rpcs3b\config\input_configs\global'
+    [System.IO.Directory]::CreateDirectory($r3bGlobal) | Out-Null
+    $c6b = @{ N = 'c6'; Pl = 'BVE6'; Co = 'Caller'; Dest = (Join-Path $M.Root 'Bve6b\Input Devices\DenGoControllerConverter.dll'); Cp = $true; Pm = $false }
+    $r3b = @{ N = 'r3'; Pl = 'RPCS3'; Co = 'InputProfile'; Dest = (Join-Path $r3bGlobal 'Den-Go-Controller.yml'); Cp = $false; Pm = $true }
+    $base = Get-I2BPlan $M 'P1' $true
+    $multi = [object[]]($base + @((New-I2BPlanItem $M $c6b 'P1' $true), (New-I2BPlanItem $M $r3b 'P1' $true)))
+    $ri = Invoke-I2BInstall $M $multi $true
+    $st = Get-I2CIs $M
+    $files = @(); if ($null -ne $st) { $files = @($st.Files) }
+    $c6 =@($files | Where-Object { $_.Platform -eq 'BVE6' -and $_.Component -eq 'Caller' })
+    $r3 = @($files | Where-Object { $_.Platform -eq 'RPCS3' })
+    $ymls = @((Join-Path $M.Rpcs3Global 'Den-Go-Controller.yml'), $r3b.Dest)
+    [void](Assert-I2A 'UC11-two-bve6-and-two-rpcs3-install' (($ri.Succeeded -eq $true) -and ($c6.Count -eq 2) -and ($r3.Count -eq 2) -and (Test-Path -LiteralPath $c6b.Dest) -and (@($ymls | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2)) "ok=$($ri.Succeeded) code=$($ri.ErrorCode) msg=$($ri.ErrorMessage) bve6=$($c6.Count) rpcs3=$($r3.Count)")
+    $ru = Invoke-I2CUninstall $M $false   # as the uninstaller screen calls it: input profiles are preserved
+    [void](Assert-I2A 'UC11-uninstall-removes-both-callers-and-keeps-both-profiles'(($ru.Succeeded -eq $true) -and (-not (Test-Path -LiteralPath $c6b.Dest)) -and (-not (Test-Path -LiteralPath (Join-Path $M.Bve6 'Input Devices\DenGoControllerConverter.dll'))) -and (@($ymls | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2)) "ok=$($ru.Succeeded) code=$($ru.ErrorCode) msg=$($ru.ErrorMessage) caller-b=$(Test-Path -LiteralPath $c6b.Dest) caller-a=$(Test-Path -LiteralPath (Join-Path $M.Bve6 'Input Devices\DenGoControllerConverter.dll')) profiles-left=$(@($ymls | Where-Object { Test-Path -LiteralPath $_ }).Count)")
+} finally {
+    Remove-I2ASandbox $M.Root
+}
 Complete-I2ATests

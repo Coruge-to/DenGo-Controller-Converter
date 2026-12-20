@@ -78,5 +78,58 @@ foreach ($g in $guis) {
     if ($n -eq 'installer') { Assert-I4 "$n-keeps-back-to-welcome-after-failure" ($text -match "MessageBox\]::Show\(\`$detail[^\r\n]{0,120}Set-RunFailure[^\r\n]{0,60}Set-Page 'welcome'") "failure path no longer ends in Set-Page 'welcome'" }
     else { Assert-I4 "$n-keeps-back-to-start-after-failure" ($text -match "Set-RunFailed 'EngineFailed'\s*\r?\n\s*Set-Page 'start'") "failure path no longer ends in Set-Page 'start'" }
 }
+# Result page with several copies of one product (found on the desk PC 2026-12-20: 8 BVE6 folders were all installed, the page said BVE6 had failed).
+# The real Show-Results and its helper functions are executed with a stubbed table.
+$igText = [System.IO.File]::ReadAllText($guis[0].Path)
+$tk = $null; $er = $null
+$igAst = [System.Management.Automation.Language.Parser]::ParseInput($igText, [ref]$tk, [ref]$er)
+foreach ($name in 'Get-ApplyResult', 'Test-ApplyDeferred', 'Has-Detected', 'Test-Pcsx2Status', 'Has-UnsupportedCurrentPCSX2', 'Show-Results') {
+    $f = @($igAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $name }, $true))
+    Assert-I4 "results-defines-$name" ($f.Count -eq 1) "function count = $($f.Count)"
+    if ($f.Count -eq 1) { . ([scriptblock]::Create($f[0].Extent.Text)) }
+}
+$script:rows = @{}
+function Add-Row([int]$Row, [string]$Kind, [string]$Software, [string]$State) { $script:rows[$Row] = "$Kind|$State" }
+function Set-Page([string]$Name) { }
+$table = [pscustomobject]@{ Controls = (New-Object System.Collections.ArrayList) }
+$script:bveIntegrationSkipped = $false
+function New-Found([string]$Platform, [string]$Mode) { return [pscustomobject]@{ Platform = $Platform; Mode = $Mode; State = 'Detected'; SupportStatus = '' } }
+function New-Done([string]$Platform, [string]$Component, [string]$Action = 'Add') { return [pscustomobject]@{ Platform = $Platform; Component = $Component; Action = $Action; Succeeded = $true } }
+function Get-Rows([object[]]$Detected, [object[]]$Results) {
+    $script:plan = [pscustomobject]@{ Detected = $Detected; ApplyResults = $Results }
+    $script:rows = @{}
+    Show-Results
+    return $script:rows
+}
+# rows: 3 = BVE5, 4 = BVE6, 6 = RPCS3
+$many = Get-Rows @((New-Found 'BVE' 'BVE5'), (New-Found 'BVE' 'BVE5'), (New-Found 'BVE' 'BVE6'), (New-Found 'BVE' 'BVE6'), (New-Found 'BVE' 'BVE6'), (New-Found 'RPCS3' 'ExecutableRelativeConfig'), (New-Found 'RPCS3' 'ExecutableRelativeConfig')) @((New-Done 'Core' 'Application'), (New-Done 'BVE5' 'Caller'), (New-Done 'BVE5' 'Caller' 'Unchanged'), (New-Done 'BVE6' 'Caller'), (New-Done 'BVE6' 'Caller'), (New-Done 'BVE6' 'Caller' 'Unchanged'), (New-Done 'RPCS3' 'InputProfile'), (New-Done 'RPCS3' 'InputProfile'))
+Assert-I4 'results-several-bve5-is-ok' ([string]$many[3] -like 'ok|*') "row=[$($many[3])]"
+Assert-I4 'results-several-bve6-is-ok' ([string]$many[4] -like 'ok|*') "row=[$($many[4])]"
+Assert-I4 'results-several-rpcs3-is-ok' ([string]$many[6] -like 'ok|*') "row=[$($many[6])]"
+$kept = Get-Rows @((New-Found 'RPCS3' 'ExecutableRelativeConfig'), (New-Found 'RPCS3' 'ExecutableRelativeConfig')) @((New-Done 'Core' 'Application'), (New-Done 'RPCS3' 'InputProfile' 'PreserveUserModified'), (New-Done 'RPCS3' 'InputProfile' 'PreserveUserModified'))
+Assert-I4 'results-several-preserved-rpcs3-is-warn' ([string]$kept[6] -like 'warn|*') "row=[$($kept[6])]"
+$mixed = Get-Rows @((New-Found 'RPCS3' 'ExecutableRelativeConfig'), (New-Found 'RPCS3' 'ExecutableRelativeConfig')) @((New-Done 'Core' 'Application'), (New-Done 'RPCS3' 'InputProfile'), (New-Done 'RPCS3' 'InputProfile' 'PreserveUserModified'))
+Assert-I4 'results-mixed-rpcs3-is-warn' ([string]$mixed[6] -like 'warn|*') "row=[$($mixed[6])]"
+$none = Get-Rows @((New-Found 'BVE' 'BVE6'), (New-Found 'RPCS3' 'ExecutableRelativeConfig')) @((New-Done 'Core' 'Application'))
+Assert-I4 'results-detected-but-nothing-applied-is-fail' (([string]$none[4] -like 'fail|*') -and ([string]$none[6] -like 'fail|*')) "bve6=[$($none[4])] rpcs3=[$($none[6])]"
+Assert-I4 'results-not-detected-is-none' ([string]$none[3] -like 'none|*') "row=[$($none[3])]"
+
+# Install plan: every initialized RPCS3 gets the input profile (owner decision 2026-12-21; before, two or more meant nothing was added). The real plan statement of the engine is executed.
+$engineText = [System.IO.File]::ReadAllText((Join-Path $repo 'installer\scripts\Invoke-DenGoInstaller.ps1'))
+$engineAst = [System.Management.Automation.Language.Parser]::ParseInput($engineText, [ref]$tk, [ref]$er)
+$stmt = @($engineAst.EndBlock.Statements | Where-Object { $_.Extent.Text -match "New-PlanItem 'RPCS3'" })
+Assert-I4 'plan-rpcs3-statement-found' ($stmt.Count -eq 1) "statements = $($stmt.Count)"
+function New-PlanItem([string]$Platform, [string]$Component, [string]$Source, [string]$Destination, [bool]$CreateParent, [bool]$PreserveModified) { return [pscustomobject]@{ Platform = $Platform; Destination = $Destination } }
+if ($stmt.Count -eq 1) {
+    foreach ($case in @(@(0), @(1), @(2))) {
+        $count = $case[0]
+        $rpcs3 = @(); for ($i = 0; $i -lt $count; $i++) { $rpcs3 += [pscustomobject]@{ ProfileDirectory = "C:\x\rpcs3-$i\config\input_configs\global" } }
+        $sources = @{ RPCS3Profile = 'C:\x\src.yml' }
+        $plan = New-Object System.Collections.ArrayList
+        . ([scriptblock]::Create($stmt[0].Extent.Text))
+        $dests = @($plan | ForEach-Object { $_.Destination } | Select-Object -Unique)
+        Assert-I4 "plan-rpcs3-$count-found-gives-$count-items" (($plan.Count -eq $count) -and ($dests.Count -eq $count)) "items=$($plan.Count) distinct=$($dests.Count)"
+    }
+}
 Write-Output ("I4-GuiMessages: PASS={0} FAIL={1}" -f $script:pass, $script:fail)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

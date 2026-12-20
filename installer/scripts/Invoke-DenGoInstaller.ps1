@@ -573,7 +573,7 @@ if ([string]::Equals([string]$pcsx2Group.Status,'Resolved',[System.StringCompari
 }
 $pcsx2PlanItems = New-DenGoPcsx2PlanItems -Resolution $pcsx2Group -LilySource $sources.PCSX2Profile -ActiveSource (Join-Path ([System.IO.Path]::GetDirectoryName($sources.PCSX2Profile)) 'DenGo-LilyPad-Active.ini') -ReplaceConsent ([bool]$ReplaceModifiedPCSX2Profile) -Previous $pcsx2Previous -Layout $pcsx2PlanLayout -LastClosedTransactionId $pcsx2LastClosedTransactionId
 foreach ($pcsx2Item in @($pcsx2PlanItems)) { [void]$plan.Add($pcsx2Item) }
-if (@($rpcs3).Count -eq 1) { [void]$plan.Add((New-PlanItem 'RPCS3' 'InputProfile' $sources.RPCS3Profile (Join-Path ([string]$rpcs3[0].ProfileDirectory) 'Den-Go-Controller.yml') $false $true)) }
+foreach ($item in $rpcs3) { [void]$plan.Add((New-PlanItem 'RPCS3' 'InputProfile' $sources.RPCS3Profile (Join-Path ([string]$item.ProfileDirectory) 'Den-Go-Controller.yml') $false $true)) }
 
 foreach ($item in @($plan)) {
     if ([string]::Equals([string]$item.Action,'PreserveUserModified',[System.StringComparison]::Ordinal)) {

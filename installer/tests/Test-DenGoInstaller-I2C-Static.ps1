@@ -214,6 +214,10 @@ else {
         '    }',
         '}') -join "`n")
     if (([regex]::Matches($curE, [regex]::Escape($newScan))).Count -eq 1) { $curE = $curE.Replace($newScan, $oldScan) }
+    # 2026-12-21 (owner: every RPCS3 gets the input profile, as every BVE gets the caller): exactly this one line replaced the "only when one RPCS3 is found" line. Behaviour is I4-GuiMessages (plan) and I2C-Unit UC11 (apply).
+    $newRpcs3 = 'foreach ($item in $rpcs3) { [void]$plan.Add((New-PlanItem ''RPCS3'' ''InputProfile'' $sources.RPCS3Profile (Join-Path ([string]$item.ProfileDirectory) ''Den-Go-Controller.yml'') $false $true)) }'
+    $oldRpcs3 = 'if (@($rpcs3).Count -eq 1) { [void]$plan.Add((New-PlanItem ''RPCS3'' ''InputProfile'' $sources.RPCS3Profile (Join-Path ([string]$rpcs3[0].ProfileDirectory) ''Den-Go-Controller.yml'') $false $true)) }'
+    if (([regex]::Matches($curE, [regex]::Escape($newRpcs3))).Count -eq 1) { $curE = $curE.Replace($newRpcs3, $oldRpcs3) }
     $chg = Get-FunctionSetChange $baseE $curE
     $engineLine = '(?i)pcsx2|portable|LilyPad|legacyIni|currentIni|currentText|configurationRoot|dedicatedProfileName|activeProfileSource|DetectedButNotInitialized|groupEntry|supportStatus|detectedRow|detected\.Add|effectiveInputProfile|profileDirectory|DenGoUninstallerProductApply|closedGeneration|CurrentIntegrated|\$detected = New-Object|planBackupRoot|^\s*# read only\. An unreadable state|^\$transactionInfo = \$null;\$recoveryInfo = \$null;\$deferredItems = \[object\[\]\]@\(\)$|^\s*\}\s*$|^\s*\}\s*(else|elseif)\b|^\s*$'
     $searchFns = @('Add-FixedDriveExecutables'); $searchCall = '^\s*if \(\$AdditionalSearch\) \{ Add-FixedDriveExecutables \$candidates (60|120) \}\s*$'
